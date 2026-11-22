@@ -13,6 +13,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(
     hamarc_tests
     test_archiver.cpp
+    test_hamming.cpp
 )
 
 add_dependencies(hamarc_tests hamarc)
@@ -21,6 +22,7 @@ target_link_libraries(
     hamarc_tests
     PRIVATE
         GTest::gtest_main
+        hamarc_lib
 )
 
 target_compile_definitions(
