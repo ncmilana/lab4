@@ -69,7 +69,7 @@ namespace parser {
         if (ParseCommand(arg, options)) {
             return true;
         }
-        if (arg == "-f" || arg == "--file") { // убрать --
+        if (arg == "-f" || arg == "--file") {
             if (index + 1 >= argc) {
             return false;
             }
@@ -128,5 +128,5 @@ namespace parser {
                 hamming::IsValidBlock(options.block_bits_, options.data_bits_);
         }
     
-}
+}  // namespace parser
 

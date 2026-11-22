@@ -21,4 +21,4 @@ namespace parser {
 
 bool ParseArgs(int argc, char** argv, Options& options);
 
-}
+}  // namespace parser

@@ -22,4 +22,4 @@ void SkipFileData(std::ifstream& in, uint64_t file_size, int block_bits, int dat
 
 bool CopyFileData(std::ifstream& in, std::ofstream& out, uint64_t file_size, int in_block_bits, int in_data_bits, int out_block_bits, int out_data_bits);
 
-}
+}  // namespace storage

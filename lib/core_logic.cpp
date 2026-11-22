@@ -4,6 +4,8 @@
 #include <fstream>
 #include <iostream>
 #include <cstdio>
+#include <cstdint>
+#include <vector>
 #include "storage.h"
 #include "parser.h"
 namespace core_logic {
@@ -217,4 +219,4 @@ namespace core_logic {
       }
       return false;
   }
-}
+}  // namespace core_logic

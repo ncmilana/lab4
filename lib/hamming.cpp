@@ -170,4 +170,4 @@ namespace hamming {
         data = BitsToBytes(result);
         return true;
     }
-}
+}  // namespace hamming

@@ -1,9 +1,11 @@
-    #include "storage.h"
-    #include <cstdint>
-    #include <fstream>
-    #include <string>
-    #include <vector>
-    #include "hamming.h"
+#include "storage.h"
+#include <cstdint>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <cstddef>
+#include <ios>  
+#include "hamming.h"
 
 namespace storage {
     constexpr int kParamsBlockBits = 8;
@@ -235,4 +237,4 @@ namespace storage {
         }
         return true;
     }
-}
+}  // namespace storage

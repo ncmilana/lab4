@@ -15,4 +15,4 @@ namespace hamming {
     std::vector<uint8_t> EncodeChunk(const std::vector<uint8_t>& chunk, int block_bits, int data_bits);
 
     bool DecodeChunk(const std::vector<uint8_t>& chunk, int block_bits, std::vector<uint8_t>& data);
-}
+}  // namespace hamming
