@@ -646,3 +646,93 @@ TEST_F(L0Storage, CopyFileData) {
     }
   }
 }
+
+// Ниже — ветки отказа функций чтения. Они нужны потому, что без них правка
+// `return false` на `return true` внутри такой ветки проходит незамеченной:
+// данные читаются неправильно, а функция отчитывается об успехе.
+
+TEST_F(L0Storage, ReadSectionRefusesDoubleError) {
+  const std::vector<std::pair<int, int>> pairs = support::AllPairs();
+  for (std::uint64_t index = 0; index < pairs.size(); ++index) {
+    const int block_bits = pairs[index].first;
+    const int data_bits = pairs[index].second;
+    const ref::Bytes content =
+        support::Pattern(static_cast<std::uint64_t>(data_bits) * 2 + 1, 191);
+    ref::Bytes encoded = ref::EncodeSection(content, block_bits, data_bits);
+    // Два бита в одном блоке: такую секцию восстановить нельзя, и ReadSection
+    // обязана это заметить, а не вернуть повреждённые байты с ответом true.
+    support::FlipBit(encoded, 0);
+    support::FlipBit(encoded, 1);
+    Feed(encoded);
+    ref::Bytes bytes;
+    EXPECT_FALSE(storage::ReadSection(in_, content.size(), block_bits, data_bits,
+                                      bytes))
+        << Name("ReadSection", Pair(block_bits, data_bits))
+        << " вернула true на секции, в первом блоке которой две ошибки:"
+           " DecodeChunk о них сообщила, а ReadSection этот ответ потеряла";
+  }
+}
+
+TEST_F(L0Storage, ReadFileHeaderRefusesCutName) {
+  const std::vector<std::pair<int, int>> pairs = support::AllPairs();
+  for (std::uint64_t index = 0; index < pairs.size(); ++index) {
+    const int block_bits = pairs[index].first;
+    const int data_bits = pairs[index].second;
+    // Заголовок цел, а секция с именем файла обрезана до одного байта.
+    ref::Bytes encoded = ref::EncodeSection(ref::RawHeader("name.bin", 10),
+                                            block_bits, data_bits);
+    ref::Append(encoded, ref::Bytes({0x11}));
+    Feed(encoded);
+    std::string name = "мусор";
+    std::uint64_t file_size = 777;
+    EXPECT_FALSE(storage::ReadFileHeader(in_, block_bits, data_bits, name,
+                                         file_size))
+        << Name("ReadFileHeader", Pair(block_bits, data_bits))
+        << " вернула true, хотя секция с именем файла обрезана: имя прочитать"
+           " было неоткуда";
+
+    // То же, но имя не обрезано, а испорчено двумя ошибками в одном блоке.
+    ref::Bytes broken = ref::EncodeSection(ref::RawHeader("name.bin", 10),
+                                           block_bits, data_bits);
+    const std::uint64_t name_start = broken.size() * 8;
+    ref::Append(broken, ref::EncodeSection(ref::FromString("name.bin"),
+                                           block_bits, data_bits));
+    support::FlipBit(broken, name_start);
+    support::FlipBit(broken, name_start + 1);
+    Feed(broken);
+    EXPECT_FALSE(storage::ReadFileHeader(in_, block_bits, data_bits, name,
+                                         file_size))
+        << Name("ReadFileHeader", Pair(block_bits, data_bits))
+        << " вернула true, хотя в блоке с именем файла две ошибки";
+  }
+}
+
+TEST_F(L0Storage, CopyFileDataRefusesBrokenSource) {
+  const int in_block = 8;
+  const int in_data = 4;
+  const ref::Bytes content = support::Pattern(100, 193);
+
+  ref::Bytes encoded = ref::EncodeSection(content, in_block, in_data);
+  support::FlipBit(encoded, 0);
+  support::FlipBit(encoded, 1);
+  Feed(encoded);
+  {
+    std::ofstream out = Out("copy.bin");
+    EXPECT_FALSE(storage::CopyFileData(in_, out, content.size(), in_block, in_data,
+                                       72, 64))
+        << Name("CopyFileData", "в первом блоке источника две ошибки")
+        << " вернула true: неисправимую ошибку при переносе данных нужно"
+           " передать наверх, иначе в новый архив уедет мусор";
+  }
+
+  ref::Bytes cut = ref::EncodeSection(content, in_block, in_data);
+  cut.resize(cut.size() / 2);
+  Feed(cut);
+  {
+    std::ofstream out = Out("copy2.bin");
+    EXPECT_FALSE(storage::CopyFileData(in_, out, content.size(), in_block, in_data,
+                                       72, 64))
+        << Name("CopyFileData", "источник обрезан на половине данных")
+        << " вернула true";
+  }
+}

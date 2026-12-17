@@ -32,7 +32,10 @@ ref::Bits LabEncodeBlock(const ref::Bits& data, int block_bits) {
 }  // namespace
 
 TEST(L0Hamming_CountParityBits, KnownTable) {
+  // data_bits = 0 сюда приходит из IsValidBlock: там ноль отсекается раньше,
+  // но саму функцию он вызывать не мешает, и возвращать она должна единицу.
   const std::vector<std::pair<int, int>> table = {
+      {0, 1},
       {1, 2}, {2, 3}, {3, 3}, {4, 3}, {5, 4},  {6, 4},   {7, 4},
       {8, 4}, {11, 4}, {12, 5}, {26, 5}, {27, 6}, {57, 6}, {58, 7},
       {64, 7}, {120, 7}, {121, 8}, {247, 8}};

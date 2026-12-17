@@ -72,12 +72,20 @@ def replace_once(line, masked, old, new):
     return line[:position] + new + line[position + len(old):]
 
 
-def mutate_number(line, masked):
+def mutate_numbers(line, masked, deep):
+    """Правки числовых литералов: первое число, в режиме deep — каждое."""
+    results = []
     for match in NUMBER_RE.finditer(masked):
         value = int(match.group(1))
-        replacement = "1" if value == 0 else str(value + 1)
-        return line[: match.start(1)] + replacement + line[match.end(1):]
-    return None
+        for replacement in (("1",) if value == 0 else (str(value + 1), str(value - 1))):
+            if replacement == match.group(1):
+                continue
+            results.append(line[: match.start(1)] + replacement + line[match.end(1):])
+            if not deep:
+                return results
+        if not deep:
+            return results
+    return results
 
 
 # Порядок важен: на строку берётся первая подошедшая мутация.
@@ -105,7 +113,26 @@ SKIP_LINE = re.compile(
 )
 
 
-def mutations_for_file(path, text, step):
+def line_variants(line, deep):
+    """Варианты правки строки: первый подошедший шаблон, в режиме deep — все."""
+    masked = mask_strings(line)
+    variants = []
+    for old, new in TOKEN_MUTATIONS:
+        changed = replace_once(line, masked, old, new)
+        if changed is None or changed == line:
+            continue
+        variants.append(changed)
+        if not deep:
+            return variants
+    for changed in mutate_numbers(line, masked, deep):
+        if changed != line:
+            variants.append(changed)
+            if not deep and len(variants) == 1:
+                return variants
+    return variants
+
+
+def mutations_for_file(path, text, step, deep=False):
     lines = text.split("\n")
     mutants = []
     for number, line in enumerate(lines, start=1):
@@ -113,25 +140,20 @@ def mutations_for_file(path, text, step):
             continue
         if "std::cout" in line or "std::cerr" in line:
             continue
-        masked = mask_strings(line)
-        changed = None
-        for old, new in TOKEN_MUTATIONS:
-            changed = replace_once(line, masked, old, new)
-            if changed is not None:
-                break
-        if changed is None:
-            changed = mutate_number(line, masked)
-        if changed is None or changed == line:
-            continue
-        mutants.append(
-            {
-                "file": path,
-                "line": number,
-                "before": line.strip(),
-                "after": changed.strip(),
-                "text": "\n".join(lines[: number - 1] + [changed] + lines[number:]),
-            }
-        )
+        seen = set()
+        for changed in line_variants(line, deep):
+            if changed in seen:
+                continue
+            seen.add(changed)
+            mutants.append(
+                {
+                    "file": path,
+                    "line": number,
+                    "before": line.strip(),
+                    "after": changed.strip(),
+                    "text": "\n".join(lines[: number - 1] + [changed] + lines[number:]),
+                }
+            )
     if step > 1:
         mutants = mutants[::step]
     return mutants
@@ -205,6 +227,8 @@ def main():
                         help="брать каждую N-ю мутабельную строку")
     parser.add_argument("--sample", type=int, default=0,
                         help="ограничить число мутантов")
+    parser.add_argument("--deep", action="store_true",
+                        help="все применимые правки на строку, а не первая")
     parser.add_argument("--work", default="")
     parser.add_argument("--report", default="")
     arguments = parser.parse_args()
@@ -222,7 +246,8 @@ def main():
         with open(path) as handle:
             text = handle.read()
         originals[relative] = text
-        mutants.extend(mutations_for_file(relative, text, arguments.step))
+        mutants.extend(mutations_for_file(relative, text, arguments.step,
+                                          arguments.deep))
     if arguments.sample:
         stride = max(1, len(mutants) // arguments.sample)
         mutants = mutants[::stride][: arguments.sample]

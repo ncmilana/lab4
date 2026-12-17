@@ -76,8 +76,8 @@ cmake --preset san && cmake --build --preset san && ctest --preset san
 | `L4Operations.*` | `hamarc_unit` | `core_logic::Run` для всех шести команд | `lib/core_logic.cpp` |
 | `L5Cli.*` | `hamarc_cli` | запуск бинарника: коды возврата и вывод | `bin/main.cpp` |
 
-Всего 116 тестов: 84 на слое L0 (29 кодек, 22 формат, 14 аргументы, 19
-операции), 26 на слоях L1–L4 и 6 на L5. Полный прогон — около 5 секунд.
+Всего 121 тест: 89 на слое L0 (29 кодек, 25 формат, 14 аргументы, 21
+операции), 26 на слоях L1–L4 и 6 на L5. Полный прогон — около 4 секунд.
 
 ### Четыре приёма, на которых всё держится
 
@@ -151,12 +151,15 @@ cmake --preset san && cmake --build --preset san && ctest --preset san
 | `L0Storage.WriteBytes` / `.ReadBytes` | `WriteBytes`, `ReadBytes` — очистка вектора, возврат `false` на конце файла |
 | `L0Storage.WriteChunk` / `.ReadChunk` | `WriteChunk` (добивка нулями), `ReadChunk` (обрезка хвоста, учёт остатка) |
 | `L0Storage.WriteSection` / `.ReadSection` | `WriteSection`, `ReadSection` — нарезка на куски, `resize(size)` |
+| `L0Storage.ReadSectionRefusesDoubleError` | `ReadSection` — ветка `if (!DecodeChunk(...)) return false` |
 | `L0Storage.StringToBytes` / `.BytesToString` | одноимённые функции |
 | `L0Storage.WriteParams` / `.ReadParams*` | `WriteParams`, `ReadParams` — 2+2 байта и проверка `IsValidBlock` |
 | `L0Storage.WriteFileHeader` / `.ReadFileHeader` | заголовок: 2 байта длины имени, 8 байт размера, затем секция имени |
+| `L0Storage.ReadFileHeaderRefusesCutName` | `ReadFileHeader` — вторая ветка `if (!ReadSection(...)) return false`, та, что читает имя |
 | `L0Storage.WriteFileData` / `.ReadFileData` | `WriteFileData`, `ReadFileData` |
 | `L0Storage.SkipFileData` | `SkipFileData` — `seekg` на `EncodedSize` |
 | `L0Storage.CopyFileData` | `CopyFileData` — перекодировка в другие параметры |
+| `L0Storage.CopyFileDataRefusesBrokenSource` | `CopyFileData` — ветка `if (!ReadChunk(...)) return false` |
 | `L2Storage.*` | связка функций формата: границы между секциями, поведение на порче |
 
 ### `lib/parser.cpp`
@@ -183,9 +186,11 @@ cmake --preset san && cmake --build --preset san && ctest --preset san
 | `L0Core.ExtractFile` | `ExtractFile` |
 | `L0Core.Extract*` | `Extract` — цикл `while (in.peek() != EOF)`, выбор `ExtractFile`/`SkipFileData` |
 | `L0Core.List` | `List` — порядок имён, `SkipFileData` |
+| `L0Core.ListRefusesBadArchive` | `List` — ветки `if (!ReadParams(...))` и `if (!ReadFileHeader(...))` |
 | `L0Core.Append` | `Append` — параметры берутся из архива, открытие на `app` |
 | `L0Core.CopyFiles` | `CopyFiles` — пропуск по списку, `continue` |
 | `L0Core.Delete` | `Delete` — временный файл и `rename` |
+| `L0Core.DeleteRefusesBrokenArchive` | `Delete` — ветка `if (!CopyFiles(...)) return false`: архив нельзя подменять результатом неудавшегося копирования |
 | `L0Core.AppendArchive` | `AppendArchive` — секция параметров чужого архива не переносится |
 | `L0Core.Concatenate` | `Concatenate` |
 | `L0Core.Run*` | `Run` — диспетчер команд |
@@ -248,32 +253,45 @@ python3 scripts/mutants.py --files lib/hamming.cpp # один файл
 python3 scripts/mutants.py --step 3                # каждая третья строка, быстро
 ```
 
+### Режим `--deep`
+
+По умолчанию на строку берётся **одна** правка — первая подошедшая. Ключ
+`--deep` берёт все применимые: каждое сравнение, каждое число (и +1, и −1),
+каждый `return`. Мутантов становится примерно в полтора раза больше, прогон —
+около 4–5 минут:
+
+```bash
+python3 scripts/mutants.py --deep --budget 2400
+```
+
 ### Выжившие мутанты
 
-Прогон делался один раз, на неизменённом коде: **225 мутантов, 215 убито, 10
-выжило**. Ни один не завис и ни один не перестал компилироваться. После этого
-три выживших строки были закрыты (новый тест
-`L0Hamming_FixBlock.RefusesSyndromeOutsideBlock` и проверка границ в
-`operator[]`) и каждая проверена отдельной инъекцией — то есть сейчас должно
-быть 218 из 225, но полный повторный прогон не делался.
+Последний прогон, `--deep`, на неизменённом коде: **344 мутанта, 338 убито,
+1 по таймауту (зависание — тоже пойманный баг), 5 выжило.** Ни один не перестал
+компилироваться.
 
-Разбор оставшихся семи — ни один из них не прячет настоящий баг:
+До этого прогона выживших было 12. Шесть из них оказались настоящими дырами —
+это ветки обработки ошибок, где правка `return false` → `return true` оставалась
+незамеченной: функция читала мусор и отчитывалась об успехе. Под них написаны
+тесты `L0Storage.ReadSectionRefusesDoubleError`,
+`L0Storage.ReadFileHeaderRefusesCutName`,
+`L0Storage.CopyFileDataRefusesBrokenSource`, `L0Core.ListRefusesBadArchive`,
+`L0Core.DeleteRefusesBrokenArchive`, а в таблицу
+`L0Hamming_CountParityBits.KnownTable` добавлена строка `data_bits = 0`.
 
-| Строка | Правка | Почему тесты её не ловят |
+Разбор оставшихся пяти — ни один не прячет настоящий баг, все пять
+**эквивалентные**: наблюдаемое поведение программы не меняется вообще.
+
+| Строка | Правка | Почему поведение не меняется |
 |---|---|---|
-| `hamming.cpp:8` | `int parity_bits = 1` → `2` | эквивалентная правка: ответ `CountParityBits` всегда не меньше 2 (единица подошла бы только при `data_bits <= 0`), цикл доходит до того же числа |
-| `storage.cpp:63` | `chunk.size() < data_bits` → `<=` | эквивалентная правка: `WriteChunk` добьёт кусок до `data_bits + 1` байт, но `EncodeChunk` читает ровно `8 * data_bits` бит и лишний байт не трогает |
-| `storage.cpp:78` | `count < data_size` → `<=` | эквивалентная правка: при `count == data_bits` обе ветки дают одно и то же — `resize(data_bits)` ничего не меняет, остаток в обоих случаях обнуляется |
-| `core_logic.cpp:124` | `return false` → `return true` | недостижимая ветка: открыть уже проверенный архив на дозапись (`Append`) в обычных условиях не может не получиться |
-| `core_logic.cpp:166` | `return false` → `return true` | то же самое: создание временного файла `.tmp` в `Delete` |
-| `core_logic.cpp:139` | `uint64_t file_size = 0` → `1` | инициализатор затирается следующей же строкой (`ReadFileHeader`), а при её неудаче функция возвращает `false` |
-| `core_logic.cpp:159` | `int block_bits = 0` → `1` | то же самое: значение затирается `ReadParams` |
+| `hamming.cpp:29` | в `PlaceBits` `pos = 1` → `0` | нулевая позиция — степень двойки, `IsParityPosition(0)` возвращает `true`, и данные в неё всё равно не кладутся |
+| `hamming.cpp:29` | в `PlaceBits` `pos = 1` → `2` | позиция 1 — тоже контрольная, цикл её и так пропускает |
+| `hamming.cpp:125` | в `BitsToBytes` `uint8_t byte = 0` → `1` | за восемь итераций `byte * 2 + bit` единица превращается в 256, а это тот же ноль в `uint8_t` |
+| `storage.cpp:63` | в `WriteChunk` `chunk.size() < data_bits` → `<=` | кусок добивается до `data_bits + 1` байт, но `EncodeChunk` читает ровно `8 * data_bits` бит и лишний байт не трогает |
+| `storage.cpp:78` | в `ReadChunk` `count < data_size` → `<=` | при `count == data_bits` обе ветки дают одно и то же: `resize(data_bits)` ничего не меняет, остаток в обоих случаях обнуляется |
 
-Закрыть эти семь строк тестами нельзя: пришлось бы либо проверять то, чего код
-не обещает, либо подсовывать нечитаемую файловую систему. Для защиты это
-означает ровно одно — если баг окажется именно в одной из этих строк, тесты
-будут зелёными. Но четыре из семи лежат в ветках «не удалось открыть файл», а
-три ничего не меняют вообще.
+Для защиты это значит: если преподаватель сломает ровно одну из этих пяти строк,
+программа продолжит работать правильно — чинить будет нечего.
 
 ### Проверка инъекцией
 
@@ -321,7 +339,16 @@ python3 scripts/mutants.py --step 3                # каждая третья �
 5. **Пустой аргумент `""` считается именем файла**, а не ошибкой: `arg[0]` у
    пустой строки — нулевой символ, а не `'-'`.
 
-6. **`--block`/`--data` действуют только на `--create` и `--concatenate`.** Для
+6. **`--list` не замечает, что архив обрезан с конца.** Если у архива отрезать
+   хвост, `hamarc -l -f архив` напечатает имена всех записей и вернёт 0:
+   `SkipFileData` делает `seekg` за конец файла, а это в C++ не ошибка, и
+   следующая же проверка `in.peek() != EOF` завершает цикл как при нормальном
+   конце архива. `--extract` на том же архиве честно возвращает 1. Тест
+   `L0Core.ListRefusesBadArchive` поэтому проверяет две другие ветки отказа —
+   несогласованную пару параметров и неисправимую ошибку в заголовке записи, а
+   обрезанный хвост не трогает.
+
+7. **`--block`/`--data` действуют только на `--create` и `--concatenate`.** Для
    `--extract`, `--list`, `--append`, `--delete` параметры читаются из самого
    архива, а значения из командной строки игнорируются. Тесты
    `L4Operations.AppendKeepsArchiveParameters` и

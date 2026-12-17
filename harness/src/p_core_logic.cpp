@@ -417,3 +417,54 @@ TEST_F(L0Core, RunWithoutCommand) {
       << Name("Run", "ни одной команды")
       << " вернула true, хотя делать было нечего";
 }
+
+// Ветки отказа операций: без них правка `return false` на `return true` внутри
+// обработки ошибки проходит незамеченной — операция рапортует об успехе, а на
+// диске остаётся испорченный архив.
+
+TEST_F(L0Core, ListRefusesBadArchive) {
+  ref::Bytes params = ref::Number(10, 2);
+  ref::Append(params, ref::Number(4, 2));
+  support::WriteFile("bad.haf", ref::EncodeSection(params, 8, 4));
+  ::testing::internal::CaptureStdout();
+  const bool bad = core_logic::List(MakeOptions("bad.haf", {}, 72, 64));
+  ::testing::internal::GetCapturedStdout();
+  EXPECT_FALSE(bad) << Name("List", "архив с несогласованной парой параметров")
+                    << " вернула true: ReadParams такую пару отвергла, а List"
+                       " этот ответ потеряла";
+
+  // Пара (8, 4): один блок — один байт архива. Секция параметров занимает
+  // первые 8 байт, дальше идёт заголовок первой записи; два флипа в его первом
+  // байте дают неисправимую ошибку, и ReadFileHeader возвращает false.
+  ref::Bytes archive = ref::BuildArchive(8, 4, {{"one.bin", support::Pattern(50, 181)}});
+  support::FlipBit(archive, 64);
+  support::FlipBit(archive, 65);
+  support::WriteFile("broken.haf", archive);
+  ::testing::internal::CaptureStdout();
+  const bool broken = core_logic::List(MakeOptions("broken.haf", {}, 72, 64));
+  ::testing::internal::GetCapturedStdout();
+  EXPECT_FALSE(broken)
+      << Name("List", "две ошибки в заголовке первой записи")
+      << " вернула true: ReadFileHeader такой заголовок прочитать не смогла";
+}
+
+TEST_F(L0Core, DeleteRefusesBrokenArchive) {
+  const ref::Bytes first = support::Pattern(70, 183);
+  const ref::Bytes second = support::Pattern(130, 187);
+  const std::vector<ref::Item> items = {{"first.bin", first}, {"second.bin", second}};
+  // Пара (8, 4): один блок — ровно один байт архива, значит два флипа в
+  // последнем байте дают неисправимую ошибку в блоке данных второго файла.
+  ref::Bytes archive = ref::BuildArchive(8, 4, items);
+  const std::uint64_t last = (archive.size() - 1) * 8;
+  support::FlipBit(archive, last);
+  support::FlipBit(archive, last + 1);
+  support::WriteFile("archive.haf", archive);
+
+  EXPECT_FALSE(core_logic::Delete(MakeOptions("archive.haf", {"first.bin"}, 72, 64)))
+      << Name("Delete", "в данных оставшегося файла две ошибки")
+      << " вернула true: CopyFiles перенести запись не смогла, и этот ответ"
+         " нужно передать наверх, а не подменять архив недописанным файлом";
+  EXPECT_TRUE(support::BytesEqual(Archive("archive.haf"), archive))
+      << Name("Delete", "в данных оставшегося файла две ошибки")
+      << " всё-таки заменила архив результатом неудавшегося копирования";
+}
